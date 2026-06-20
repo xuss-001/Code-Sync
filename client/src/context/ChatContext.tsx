@@ -3,6 +3,7 @@ import { SocketEvent } from "@/types/socket"
 import {
     ReactNode,
     createContext,
+    useCallback,
     useContext,
     useEffect,
     useState,
@@ -25,18 +26,37 @@ function ChatContextProvider({ children }: { children: ReactNode }) {
     const [isNewMessage, setIsNewMessage] = useState<boolean>(false)
     const [lastScrollHeight, setLastScrollHeight] = useState<number>(0)
 
+    const handleReceiveMessage = useCallback(
+        ({ message }: { message: ChatMessage }) => {
+            setMessages((prev) => [...prev, message])
+            setIsNewMessage(true)
+        },
+        [],
+    )
+
+    const handleJoinAccepted = useCallback(
+        ({
+            roomState,
+        }: {
+            roomState?: {
+                chatHistory: ChatMessage[]
+            }
+        }) => {
+            if (roomState?.chatHistory && roomState.chatHistory.length > 0) {
+                setMessages(roomState.chatHistory)
+            }
+        },
+        [],
+    )
+
     useEffect(() => {
-        socket.on(
-            SocketEvent.RECEIVE_MESSAGE,
-            ({ message }: { message: ChatMessage }) => {
-                setMessages((messages) => [...messages, message])
-                setIsNewMessage(true)
-            },
-        )
+        socket.on(SocketEvent.RECEIVE_MESSAGE, handleReceiveMessage)
+        socket.on(SocketEvent.JOIN_ACCEPTED, handleJoinAccepted)
         return () => {
-            socket.off(SocketEvent.RECEIVE_MESSAGE)
+            socket.off(SocketEvent.RECEIVE_MESSAGE, handleReceiveMessage)
+            socket.off(SocketEvent.JOIN_ACCEPTED, handleJoinAccepted)
         }
-    }, [socket])
+    }, [socket, handleReceiveMessage, handleJoinAccepted])
 
     return (
         <ChatContext.Provider

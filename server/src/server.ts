@@ -30,12 +30,21 @@ let userSocketMap: User[] = []
 
 const ROOM_CLEANUP_INTERVAL = 5 * 60 * 1000
 const ROOM_EXPIRY_TIME = 60 * 60 * 1000
+const MAX_CHAT_HISTORY = 500
+
+interface ChatMessage {
+	id: string
+	message: string
+	username: string
+	timestamp: string
+}
 
 interface RoomState {
 	fileStructure: any
 	openFiles: any[]
 	activeFile: any
 	drawingData: any
+	chatHistory: ChatMessage[]
 	lastUpdated: number
 	lastContentAt: number
 	lastHeartbeatAt: number
@@ -131,11 +140,23 @@ function initRoomState(roomId: string) {
 			openFiles: [],
 			activeFile: null,
 			drawingData: null,
+			chatHistory: [],
 			lastUpdated: now,
 			lastContentAt: now,
 			lastHeartbeatAt: now,
 		}
 	}
+}
+
+function addChatMessage(roomId: string, message: ChatMessage) {
+	initRoomState(roomId)
+	roomStates[roomId].chatHistory.push(message)
+	if (roomStates[roomId].chatHistory.length > MAX_CHAT_HISTORY) {
+		roomStates[roomId].chatHistory = roomStates[roomId].chatHistory.slice(
+			-MAX_CHAT_HISTORY
+		)
+	}
+	touchRoomContent(roomId)
 }
 
 function updateRoomFileState(roomId: string, fileStructure: any, openFiles: any[], activeFile: any) {
@@ -248,6 +269,15 @@ io.on("connection", (socket: Socket) => {
 		if (!user) return
 		const roomId = user.roomId
 		touchRoomHeartbeat(roomId)
+
+		if (user.typing) {
+			const nonTypingUser = { ...user, typing: false }
+			userSocketMap = userSocketMap.map((u) =>
+				u.socketId === socket.id ? nonTypingUser : u
+			)
+			socket.broadcast.to(roomId).emit(SocketEvent.TYPING_PAUSE, { user: nonTypingUser })
+		}
+
 		socket.broadcast
 			.to(roomId)
 			.emit(SocketEvent.USER_DISCONNECTED, { user })
@@ -378,10 +408,10 @@ io.on("connection", (socket: Socket) => {
 	})
 
 	// Handle chat actions
-	socket.on(SocketEvent.SEND_MESSAGE, ({ message }) => {
+	socket.on(SocketEvent.SEND_MESSAGE, ({ message }: { message: ChatMessage }) => {
 		const roomId = getRoomId(socket.id)
 		if (!roomId) return
-		touchRoomHeartbeat(roomId)
+		addChatMessage(roomId, message)
 		socket.broadcast
 			.to(roomId)
 			.emit(SocketEvent.RECEIVE_MESSAGE, { message })

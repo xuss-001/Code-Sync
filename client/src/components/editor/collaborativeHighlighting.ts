@@ -1,6 +1,6 @@
 import { RemoteUser } from "@/types/user"
-import { StateField, StateEffect } from "@codemirror/state"
-import { EditorView, Decoration, DecorationSet, WidgetType } from "@codemirror/view"
+import { StateField, StateEffect, EditorState } from "@codemirror/state"
+import { EditorView, Decoration, DecorationSet, WidgetType, showTooltip, Tooltip } from "@codemirror/view"
 
 // State effect to update remote users
 export const updateRemoteUsers = StateEffect.define<RemoteUser[]>()
@@ -20,12 +20,32 @@ function getUserColor(username: string): string {
         "#9932CC", // Bold Medium Purple
         "#1E90FF", // Bold Dodger Blue
     ];
-    
+
     let hash = 0
     for (let i = 0; i < username.length; i++) {
         hash = username.charCodeAt(i) + ((hash << 5) - hash)
     }
     return colors[Math.abs(hash) % colors.length]
+}
+
+function getCursorTooltips(users: RemoteUser[], state: EditorState): Tooltip[] {
+    return users
+        .filter((u) => u.typing)
+        .map((user) => {
+            const pos = Math.min(user.cursorPosition, state.doc.length)
+            return {
+                pos,
+                above: true,
+                strictSide: true,
+                arrow: true,
+                create: () => {
+                    const dom = document.createElement("div")
+                    dom.className = "cm-tooltip-cursor"
+                    dom.textContent = user.username
+                    return { dom }
+                },
+            }
+        })
 }
 
 // Cursor widget class
@@ -35,8 +55,13 @@ class CursorWidget extends WidgetType {
     }
 
     eq(other: CursorWidget) {
-        return this.user.username === other.user.username &&
-               this.user.typing === other.user.typing
+        return (
+            this.user.username === other.user.username &&
+            this.user.typing === other.user.typing &&
+            this.user.cursorPosition === other.user.cursorPosition &&
+            this.user.selectionStart === other.user.selectionStart &&
+            this.user.selectionEnd === other.user.selectionEnd
+        )
     }
 
     toDOM() {
@@ -109,11 +134,11 @@ export const remoteUsersField = StateField.define<DecorationSet>({
     create() {
         return Decoration.none
     },
-    
+
     update(decorations, tr) {
         // Map existing decorations through document changes
         decorations = decorations.map(tr.changes)
-        
+
         // Handle remote user updates
         for (const effect of tr.effects) {
             if (effect.is(updateRemoteUsers)) {
@@ -154,11 +179,57 @@ export const remoteUsersField = StateField.define<DecorationSet>({
                 return Decoration.set(newDecorations, true)
             }
         }
-        
+
         return decorations
     },
-    
+
     provide: f => EditorView.decorations.from(f)
+})
+
+// State field for remote user cursor tooltips - reacts to updateRemoteUsers effect
+export const cursorTooltipField = StateField.define<Tooltip[]>({
+    create() {
+        return []
+    },
+
+    update(value, tr) {
+        let updated = value
+        for (const effect of tr.effects) {
+            if (effect.is(updateRemoteUsers)) {
+                updated = getCursorTooltips(effect.value, tr.state)
+            }
+        }
+        // Map tooltip positions through document changes
+        if (tr.docChanged && updated.length > 0) {
+            updated = updated.map((tip) => ({
+                ...tip,
+                pos: Math.min(tip.pos + (tr.changes.desc.length === 0 ? 0 : 0), tr.newDoc.length),
+            }))
+            return getCursorTooltips(
+                // Re-compute from stored users if possible, otherwise remap positions
+                (tr.state.field(remoteUsersSnapshot, false) as any as RemoteUser[] | undefined) || [],
+                tr.state
+            )
+        }
+        return updated
+    },
+
+    provide: (f) => showTooltip.computeN([f], (state) => state.field(f)),
+})
+
+// Snapshot field: store the latest users array used for tooltips
+const remoteUsersSnapshot = StateField.define<RemoteUser[]>({
+    create() {
+        return []
+    },
+    update(value, tr) {
+        for (const effect of tr.effects) {
+            if (effect.is(updateRemoteUsers)) {
+                return effect.value
+            }
+        }
+        return value
+    },
 })
 
 // Base theme for remote user highlighting
@@ -167,11 +238,26 @@ export const remoteUserTheme = EditorView.baseTheme({
         position: "relative",
         display: "inline-block",
     },
-    
+
     ".cm-remote-selection": {
         position: "relative",
     },
-    
+
+    ".cm-tooltip.cm-tooltip-cursor": {
+        backgroundColor: "#66b",
+        color: "white",
+        border: "none",
+        padding: "2px 7px",
+        borderRadius: "4px",
+        zIndex: "10",
+        "& .cm-tooltip-arrow:before": {
+            borderTopColor: "#66b",
+        },
+        "& .cm-tooltip-arrow:after": {
+            borderTopColor: "transparent",
+        },
+    },
+
     "@keyframes cursor-blink": {
         "0%, 50%": { opacity: "1" },
         "51%, 100%": { opacity: "0" }
@@ -182,6 +268,8 @@ export const remoteUserTheme = EditorView.baseTheme({
 export function collaborativeHighlighting() {
     return [
         remoteUsersField,
+        remoteUsersSnapshot,
+        cursorTooltipField,
         remoteUserTheme
     ]
 }
