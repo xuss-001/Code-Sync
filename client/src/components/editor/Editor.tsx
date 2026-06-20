@@ -22,11 +22,10 @@ import { collaborativeHighlighting, updateRemoteUsers } from "./collaborativeHig
 
 function Editor() {
     const { users, currentUser } = useAppContext()
-    const { activeFile, setActiveFile, updateFileContent } = useFileSystem()
+    const { activeFile, setActiveFile, updateFileContent, flushPendingFileUpdates } = useFileSystem()
     const { theme, language, fontSize } = useSettings()
     const { socket } = useSocket()
     const { viewHeight } = useResponsive()
-    const [timeOut, setTimeOut] = useState(setTimeout(() => {}, 0))
     const filteredUsers = useMemo(
         () => users.filter((u) => u.username !== currentUser.username),
         [users, currentUser],
@@ -36,6 +35,61 @@ function Editor() {
     const [lastCursorPosition, setLastCursorPosition] = useState<number>(0)
     const [lastSelection, setLastSelection] = useState<{start?: number, end?: number}>({})
     const cursorMoveTimeoutRef = useRef<NodeJS.Timeout | null>(null)
+    const typingStartTimeoutRef = useRef<NodeJS.Timeout | null>(null)
+    const typingPauseTimeoutRef = useRef<NodeJS.Timeout | null>(null)
+    const isTypingRef = useRef<boolean>(false)
+    const lastActiveFileIdRef = useRef<string | null>(null)
+
+    const emitTypingStart = useCallback((cursorPosition: number, selectionStart?: number, selectionEnd?: number) => {
+        if (!isTypingRef.current) {
+            socket.emit(SocketEvent.TYPING_START, {
+                cursorPosition,
+                selectionStart,
+                selectionEnd,
+            })
+            isTypingRef.current = true
+        }
+
+        if (typingPauseTimeoutRef.current) {
+            clearTimeout(typingPauseTimeoutRef.current)
+            typingPauseTimeoutRef.current = null
+        }
+
+        typingPauseTimeoutRef.current = setTimeout(() => {
+            socket.emit(SocketEvent.TYPING_PAUSE)
+            isTypingRef.current = false
+            typingPauseTimeoutRef.current = null
+        }, 1000)
+    }, [socket])
+
+    const flushTypingState = useCallback(() => {
+        if (typingStartTimeoutRef.current) {
+            clearTimeout(typingStartTimeoutRef.current)
+            typingStartTimeoutRef.current = null
+        }
+        if (typingPauseTimeoutRef.current) {
+            clearTimeout(typingPauseTimeoutRef.current)
+            typingPauseTimeoutRef.current = null
+        }
+        if (isTypingRef.current) {
+            socket.emit(SocketEvent.TYPING_PAUSE)
+            isTypingRef.current = false
+        }
+    }, [socket])
+
+    useEffect(() => {
+        if (lastActiveFileIdRef.current && lastActiveFileIdRef.current !== activeFile?.id) {
+            flushPendingFileUpdates(lastActiveFileIdRef.current)
+            flushTypingState()
+        }
+        lastActiveFileIdRef.current = activeFile?.id || null
+    }, [activeFile?.id, flushPendingFileUpdates, flushTypingState])
+
+    useEffect(() => {
+        return () => {
+            flushTypingState()
+        }
+    }, [flushTypingState])
 
     const onCodeChange = (code: string, view: ViewUpdate) => {
         if (!activeFile) return
@@ -48,19 +102,15 @@ function Editor() {
         const selectionStart = selection?.from
         const selectionEnd = selection?.to
 
-        socket.emit(SocketEvent.TYPING_START, {
-            cursorPosition,
-            selectionStart,
-            selectionEnd
-        })
-        updateFileContent(activeFile.id, code)
-        clearTimeout(timeOut)
+        if (typingStartTimeoutRef.current) {
+            clearTimeout(typingStartTimeoutRef.current)
+        }
+        typingStartTimeoutRef.current = setTimeout(() => {
+            emitTypingStart(cursorPosition, selectionStart, selectionEnd)
+            typingStartTimeoutRef.current = null
+        }, 150)
 
-        const newTimeOut = setTimeout(
-            () => socket.emit(SocketEvent.TYPING_PAUSE),
-            1000,
-        )
-        setTimeOut(newTimeOut)
+        updateFileContent(activeFile.id, code)
     }
 
     // Handle cursor/selection changes without typing
