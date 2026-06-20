@@ -24,11 +24,12 @@ interface FileContext {
     renameDirectory: (dirId: Id, newName: FileName) => void
     deleteDirectory: (dirId: Id) => void
     createFile: (parentDirId: Id, name: FileName) => Id
-    updateFileContent: (fileId: Id, content: FileContent) => void
+    updateFileContent: (fileId: Id, content: FileContent, sendToSocket?: boolean) => void
     openFile: (fileId: Id) => void
     renameFile: (fileId: Id, newName: FileName) => boolean
     deleteFile: (fileId: Id) => void
     downloadFilesAndFolders: () => void
+    flushPendingFileUpdates: () => void
 }
 
 export { FileSystemItem, FileContent, FileContext, Id, FileName }

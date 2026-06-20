@@ -22,7 +22,7 @@ import { collaborativeHighlighting, updateRemoteUsers } from "./collaborativeHig
 
 function Editor() {
     const { users, currentUser } = useAppContext()
-    const { activeFile, setActiveFile } = useFileSystem()
+    const { activeFile, setActiveFile, updateFileContent } = useFileSystem()
     const { theme, language, fontSize } = useSettings()
     const { socket } = useSocket()
     const { viewHeight } = useResponsive()
@@ -43,22 +43,17 @@ function Editor() {
         const file: FileSystemItem = { ...activeFile, content: code }
         setActiveFile(file)
 
-        // Get cursor position and selection range
         const selection = view.state?.selection?.main
         const cursorPosition = selection?.head || 0
         const selectionStart = selection?.from
         const selectionEnd = selection?.to
 
-        // Emit cursor and selection data
         socket.emit(SocketEvent.TYPING_START, {
             cursorPosition,
             selectionStart,
             selectionEnd
         })
-        socket.emit(SocketEvent.FILE_UPDATED, {
-            fileId: activeFile.id,
-            newContent: code,
-        })
+        updateFileContent(activeFile.id, code)
         clearTimeout(timeOut)
 
         const newTimeOut = setTimeout(

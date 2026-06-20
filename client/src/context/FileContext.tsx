@@ -21,6 +21,7 @@ import {
     useCallback,
     useContext,
     useEffect,
+    useRef,
     useState,
 } from "react"
 import { toast } from "react-hot-toast"
@@ -52,6 +53,23 @@ function FileContextProvider({ children }: { children: ReactNode }) {
     const [activeFile, setActiveFile] = useState<FileSystemItem | null>(
         openFiles[0],
     )
+    const fileUpdateTimeoutRef = useRef<NodeJS.Timeout | null>(null)
+    const pendingFileUpdateRef = useRef<{ fileId: string; newContent: string } | null>(null)
+
+    const flushPendingFileUpdates = useCallback(() => {
+        if (fileUpdateTimeoutRef.current) {
+            clearTimeout(fileUpdateTimeoutRef.current)
+            fileUpdateTimeoutRef.current = null
+        }
+        if (pendingFileUpdateRef.current) {
+            const { fileId, newContent } = pendingFileUpdateRef.current
+            socket.emit(SocketEvent.FILE_UPDATED, {
+                fileId,
+                newContent,
+            })
+            pendingFileUpdateRef.current = null
+        }
+    }, [socket])
 
     // Function to toggle the isOpen property of a directory (Directory Open/Close)
     const toggleDirectory = (dirId: Id) => {
@@ -296,23 +314,24 @@ function FileContextProvider({ children }: { children: ReactNode }) {
         const file = getFileById(fileStructure, fileId)
 
         if (file) {
-            updateFileContent(activeFile?.id || "", activeFile?.content || "") // Save the content of the previously active file
+            flushPendingFileUpdates()
+            if (activeFile?.id) {
+                updateFileContent(activeFile.id, activeFile.content || "", false)
+            }
 
-            // Add the file to openFiles if it's not already open
             if (!openFiles.some((file) => file.id === fileId)) {
                 setOpenFiles((prevOpenFiles) => [...prevOpenFiles, file])
             }
 
-            // Update content in openFiles
             setOpenFiles((prevOpenFiles) =>
-                prevOpenFiles.map((file) => {
-                    if (file.id === activeFile?.id) {
+                prevOpenFiles.map((f) => {
+                    if (f.id === activeFile?.id) {
                         return {
-                            ...file,
+                            ...f,
                             content: activeFile.content || "",
                         }
                     } else {
-                        return file
+                        return f
                     }
                 }),
             )
@@ -322,10 +341,9 @@ function FileContextProvider({ children }: { children: ReactNode }) {
     }
 
     const closeFile = (fileId: Id) => {
-        // Set the active file to next file if there is one
         if (fileId === activeFile?.id) {
-            // Save the content of the active file before closing
-            updateFileContent(activeFile.id, activeFile.content || "")
+            flushPendingFileUpdates()
+            updateFileContent(activeFile.id, activeFile.content || "", false)
             const fileIndex = openFiles.findIndex((file) => file.id === fileId)
 
             if (fileIndex !== -1 && openFiles.length > 1) {
@@ -339,7 +357,6 @@ function FileContextProvider({ children }: { children: ReactNode }) {
             }
         }
 
-        // Remove the file from openFiles
         setOpenFiles((prevOpenFiles) =>
             prevOpenFiles.filter((openFile) => openFile.id !== fileId),
         )
@@ -425,33 +442,27 @@ function FileContextProvider({ children }: { children: ReactNode }) {
     )
 
     const updateFileContent = useCallback(
-        (fileId: string, newContent: string) => {
-            // Recursive function to find and update the file
+        (fileId: string, newContent: string, sendToSocket: boolean = true) => {
             const updateFile = (directory: FileSystemItem): FileSystemItem => {
                 if (directory.type === "file" && directory.id === fileId) {
-                    // If the current item is the file to update, return updated file
                     return {
                         ...directory,
                         content: newContent,
                     }
                 } else if (directory.children) {
-                    // If the current item is a directory, recursively update children
                     return {
                         ...directory,
                         children: directory.children.map(updateFile),
                     }
                 } else {
-                    // Otherwise, return the directory unchanged
                     return directory
                 }
             }
 
-            // Update fileStructure with the updated file content
             setFileStructure((prevFileStructure) =>
                 updateFile(prevFileStructure),
             )
 
-            // Update openFiles if the file is open
             if (openFiles.some((file) => file.id === fileId)) {
                 setOpenFiles((prevOpenFiles) =>
                     prevOpenFiles.map((file) => {
@@ -466,8 +477,28 @@ function FileContextProvider({ children }: { children: ReactNode }) {
                     }),
                 )
             }
+
+            if (!sendToSocket) return
+
+            pendingFileUpdateRef.current = { fileId, newContent }
+
+            if (fileUpdateTimeoutRef.current) {
+                clearTimeout(fileUpdateTimeoutRef.current)
+            }
+
+            fileUpdateTimeoutRef.current = setTimeout(() => {
+                if (pendingFileUpdateRef.current) {
+                    const { fileId, newContent } = pendingFileUpdateRef.current
+                    socket.emit(SocketEvent.FILE_UPDATED, {
+                        fileId,
+                        newContent,
+                    })
+                    pendingFileUpdateRef.current = null
+                }
+                fileUpdateTimeoutRef.current = null
+            }, 300)
         },
-        [openFiles],
+        [openFiles, socket],
     )
 
     const renameFile = useCallback(
@@ -719,8 +750,7 @@ function FileContextProvider({ children }: { children: ReactNode }) {
 
     const handleFileUpdated = useCallback(
         ({ fileId, newContent }: { fileId: Id; newContent: FileContent }) => {
-            updateFileContent(fileId, newContent)
-            // Update the content of the active file if it's the same file
+            updateFileContent(fileId, newContent, false)
             if (activeFile?.id === fileId) {
                 setActiveFile({ ...activeFile, content: newContent })
             }
@@ -799,6 +829,7 @@ function FileContextProvider({ children }: { children: ReactNode }) {
                 renameFile,
                 deleteFile,
                 downloadFilesAndFolders,
+                flushPendingFileUpdates,
             }}
         >
             {children}
