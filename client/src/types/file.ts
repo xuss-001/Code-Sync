@@ -29,7 +29,7 @@ interface FileContext {
     renameFile: (fileId: Id, newName: FileName) => boolean
     deleteFile: (fileId: Id) => void
     downloadFilesAndFolders: () => void
-    flushPendingFileUpdates: () => void
+    flushPendingFileUpdates: (fileId?: string) => void
 }
 
 export { FileSystemItem, FileContent, FileContext, Id, FileName }

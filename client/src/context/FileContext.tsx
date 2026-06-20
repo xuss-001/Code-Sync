@@ -53,21 +53,31 @@ function FileContextProvider({ children }: { children: ReactNode }) {
     const [activeFile, setActiveFile] = useState<FileSystemItem | null>(
         openFiles[0],
     )
-    const fileUpdateTimeoutRef = useRef<NodeJS.Timeout | null>(null)
-    const pendingFileUpdateRef = useRef<{ fileId: string; newContent: string } | null>(null)
+    const fileUpdateTimeoutsRef = useRef<Map<string, NodeJS.Timeout>>(new Map())
+    const pendingFileUpdatesRef = useRef<Map<string, string>>(new Map())
 
-    const flushPendingFileUpdates = useCallback(() => {
-        if (fileUpdateTimeoutRef.current) {
-            clearTimeout(fileUpdateTimeoutRef.current)
-            fileUpdateTimeoutRef.current = null
+    const flushPendingFileUpdates = useCallback((fileId?: string) => {
+        const flushOne = (id: string) => {
+            const timeout = fileUpdateTimeoutsRef.current.get(id)
+            if (timeout) {
+                clearTimeout(timeout)
+                fileUpdateTimeoutsRef.current.delete(id)
+            }
+            const content = pendingFileUpdatesRef.current.get(id)
+            if (content !== undefined) {
+                socket.emit(SocketEvent.FILE_UPDATED, {
+                    fileId: id,
+                    newContent: content,
+                })
+                pendingFileUpdatesRef.current.delete(id)
+            }
         }
-        if (pendingFileUpdateRef.current) {
-            const { fileId, newContent } = pendingFileUpdateRef.current
-            socket.emit(SocketEvent.FILE_UPDATED, {
-                fileId,
-                newContent,
-            })
-            pendingFileUpdateRef.current = null
+
+        if (fileId) {
+            flushOne(fileId)
+        } else {
+            const allIds = Array.from(pendingFileUpdatesRef.current.keys())
+            allIds.forEach(flushOne)
         }
     }, [socket])
 
@@ -314,8 +324,8 @@ function FileContextProvider({ children }: { children: ReactNode }) {
         const file = getFileById(fileStructure, fileId)
 
         if (file) {
-            flushPendingFileUpdates()
             if (activeFile?.id) {
+                flushPendingFileUpdates(activeFile.id)
                 updateFileContent(activeFile.id, activeFile.content || "", false)
             }
 
@@ -342,7 +352,7 @@ function FileContextProvider({ children }: { children: ReactNode }) {
 
     const closeFile = (fileId: Id) => {
         if (fileId === activeFile?.id) {
-            flushPendingFileUpdates()
+            flushPendingFileUpdates(activeFile.id)
             updateFileContent(activeFile.id, activeFile.content || "", false)
             const fileIndex = openFiles.findIndex((file) => file.id === fileId)
 
@@ -480,23 +490,26 @@ function FileContextProvider({ children }: { children: ReactNode }) {
 
             if (!sendToSocket) return
 
-            pendingFileUpdateRef.current = { fileId, newContent }
+            pendingFileUpdatesRef.current.set(fileId, newContent)
 
-            if (fileUpdateTimeoutRef.current) {
-                clearTimeout(fileUpdateTimeoutRef.current)
+            const existingTimeout = fileUpdateTimeoutsRef.current.get(fileId)
+            if (existingTimeout) {
+                clearTimeout(existingTimeout)
             }
 
-            fileUpdateTimeoutRef.current = setTimeout(() => {
-                if (pendingFileUpdateRef.current) {
-                    const { fileId, newContent } = pendingFileUpdateRef.current
+            const timeout = setTimeout(() => {
+                const content = pendingFileUpdatesRef.current.get(fileId)
+                if (content !== undefined) {
                     socket.emit(SocketEvent.FILE_UPDATED, {
                         fileId,
-                        newContent,
+                        newContent: content,
                     })
-                    pendingFileUpdateRef.current = null
+                    pendingFileUpdatesRef.current.delete(fileId)
                 }
-                fileUpdateTimeoutRef.current = null
+                fileUpdateTimeoutsRef.current.delete(fileId)
             }, 300)
+
+            fileUpdateTimeoutsRef.current.set(fileId, timeout)
         },
         [openFiles, socket],
     )
