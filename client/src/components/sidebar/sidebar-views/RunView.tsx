@@ -15,6 +15,7 @@ function RunView() {
         selectedLanguage,
         setSelectedLanguage,
         runCode,
+        cancelCode,
     } = useRunCode()
 
     const handleLanguageChange = (e: ChangeEvent<HTMLSelectElement>) => {
@@ -66,13 +67,22 @@ function RunView() {
                     placeholder="Write you input here..."
                     onChange={(e) => setInput(e.target.value)}
                 />
-                <button
-                    className="flex w-full justify-center rounded-md bg-primary p-2 font-bold text-black outline-none disabled:cursor-not-allowed disabled:opacity-50"
-                    onClick={runCode}
-                    disabled={isRunning}
-                >
-                    Run
-                </button>
+                {isRunning ? (
+                    <button
+                        className="flex w-full justify-center rounded-md bg-red-500 p-2 font-bold text-white outline-none hover:bg-red-600"
+                        onClick={cancelCode}
+                    >
+                        Cancel
+                    </button>
+                ) : (
+                    <button
+                        className="flex w-full justify-center rounded-md bg-primary p-2 font-bold text-black outline-none disabled:cursor-not-allowed disabled:opacity-50 hover:opacity-90"
+                        onClick={runCode}
+                        disabled={isRunning}
+                    >
+                        Run
+                    </button>
+                )}
                 <label className="flex w-full justify-between">
                     Output :
                     <button onClick={copyOutput} title="Copy Output">

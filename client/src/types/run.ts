@@ -12,6 +12,7 @@ interface RunContext {
     selectedLanguage: Language
     setSelectedLanguage: (language: Language) => void
     runCode: () => void
+    cancelCode: () => void
 }
 
 export { Language, RunContext }

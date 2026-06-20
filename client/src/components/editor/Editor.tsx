@@ -22,7 +22,7 @@ import { collaborativeHighlighting, updateRemoteUsers } from "./collaborativeHig
 
 function Editor() {
     const { users, currentUser } = useAppContext()
-    const { activeFile, setActiveFile } = useFileSystem()
+    const { activeFile, setActiveFile, setEditorContentGetter } = useFileSystem()
     const { theme, language, fontSize } = useSettings()
     const { socket } = useSocket()
     const { viewHeight } = useResponsive()
@@ -36,6 +36,19 @@ function Editor() {
     const [lastCursorPosition, setLastCursorPosition] = useState<number>(0)
     const [lastSelection, setLastSelection] = useState<{start?: number, end?: number}>({})
     const cursorMoveTimeoutRef = useRef<NodeJS.Timeout | null>(null)
+
+    useEffect(() => {
+        const getContent = () => {
+            if (editorRef.current?.view) {
+                return editorRef.current.view.state.doc.toString()
+            }
+            return activeFile?.content || ""
+        }
+        setEditorContentGetter(getContent)
+        return () => {
+            setEditorContentGetter(null)
+        }
+    }, [setEditorContentGetter, activeFile?.content])
 
     const onCodeChange = (code: string, view: ViewUpdate) => {
         if (!activeFile) return

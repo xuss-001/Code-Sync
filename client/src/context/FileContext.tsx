@@ -21,6 +21,7 @@ import {
     useCallback,
     useContext,
     useEffect,
+    useRef,
     useState,
 } from "react"
 import { toast } from "react-hot-toast"
@@ -52,6 +53,18 @@ function FileContextProvider({ children }: { children: ReactNode }) {
     const [activeFile, setActiveFile] = useState<FileSystemItem | null>(
         openFiles[0],
     )
+    const editorContentGetterRef = useRef<(() => string) | null>(null)
+
+    const setEditorContentGetter = useCallback((getter: (() => string) | null) => {
+        editorContentGetterRef.current = getter
+    }, [])
+
+    const getEditorContent = useCallback((): string => {
+        if (editorContentGetterRef.current) {
+            return editorContentGetterRef.current()
+        }
+        return activeFile?.content || ""
+    }, [activeFile?.content])
 
     // Function to toggle the isOpen property of a directory (Directory Open/Close)
     const toggleDirectory = (dirId: Id) => {
@@ -799,6 +812,8 @@ function FileContextProvider({ children }: { children: ReactNode }) {
                 renameFile,
                 deleteFile,
                 downloadFilesAndFolders,
+                setEditorContentGetter,
+                getEditorContent,
             }}
         >
             {children}

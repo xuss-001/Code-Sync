@@ -6,6 +6,7 @@ import {
     createContext,
     useContext,
     useEffect,
+    useRef,
     useState,
 } from "react"
 import toast from "react-hot-toast"
@@ -24,7 +25,7 @@ export const useRunCode = () => {
 }
 
 const RunCodeContextProvider = ({ children }: { children: ReactNode }) => {
-    const { activeFile } = useFileSystem()
+    const { activeFile, getEditorContent } = useFileSystem()
     const [input, setInput] = useState<string>("")
     const [output, setOutput] = useState<string>("")
     const [isRunning, setIsRunning] = useState<boolean>(false)
@@ -34,6 +35,7 @@ const RunCodeContextProvider = ({ children }: { children: ReactNode }) => {
         version: "",
         aliases: [],
     })
+    const abortControllerRef = useRef<AbortController | null>(null)
 
     useEffect(() => {
         const fetchSupportedLanguages = async () => {
@@ -65,6 +67,16 @@ const RunCodeContextProvider = ({ children }: { children: ReactNode }) => {
         } else setSelectedLanguage({ language: "", version: "", aliases: [] })
     }, [activeFile?.name, supportedLanguages])
 
+    const cancelCode = () => {
+        if (abortControllerRef.current) {
+            abortControllerRef.current.abort()
+            abortControllerRef.current = null
+        }
+        setIsRunning(false)
+        toast.dismiss()
+        toast("Code execution cancelled", { icon: "⏹️" })
+    }
+
     const runCode = async () => {
         try {
             if (!selectedLanguage) {
@@ -77,12 +89,19 @@ const RunCodeContextProvider = ({ children }: { children: ReactNode }) => {
 
             setIsRunning(true)
             const { language, version } = selectedLanguage
+            
+            const codeContent = getEditorContent() || activeFile.content || ""
+
+            const controller = new AbortController()
+            abortControllerRef.current = controller
 
             const response = await axiosInstance.post("/execute", {
                 language,
                 version,
-                files: [{ name: activeFile.name, content: activeFile.content }],
+                files: [{ name: activeFile.name, content: codeContent }],
                 stdin: input,
+            }, {
+                signal: controller.signal,
             })
             if (response.data.run.stderr) {
                 setOutput(response.data.run.stderr)
@@ -90,11 +109,19 @@ const RunCodeContextProvider = ({ children }: { children: ReactNode }) => {
                 setOutput(response.data.run.stdout)
             }
             setIsRunning(false)
+            abortControllerRef.current = null
             toast.dismiss()
         } catch (error: any) {
-            console.error(error.response.data)
-            console.error(error.response.data.error)
+            if (error.name === "CanceledError" || error.code === "ERR_CANCELED") {
+                setOutput("Code execution was cancelled.")
+                setIsRunning(false)
+                toast.dismiss()
+                return
+            }
+            console.error(error.response?.data || error.message)
+            console.error(error.response?.data?.error || error)
             setIsRunning(false)
+            abortControllerRef.current = null
             toast.dismiss()
             toast.error("Failed to run the code")
         }
@@ -110,6 +137,7 @@ const RunCodeContextProvider = ({ children }: { children: ReactNode }) => {
                 selectedLanguage,
                 setSelectedLanguage,
                 runCode,
+                cancelCode,
             }}
         >
             {children}
