@@ -28,6 +28,8 @@ import { v4 as uuidv4 } from "uuid"
 import { useAppContext } from "./AppContext"
 import { useSocket } from "./SocketContext"
 
+const SYNC_TOAST_ID = "sync-data-toast"
+
 const FileContext = createContext<FileContextType | null>(null)
 
 export const useFileSystem = (): FileContextType => {
@@ -665,7 +667,7 @@ function FileContextProvider({ children }: { children: ReactNode }) {
             setFileStructure(fileStructure)
             setOpenFiles(openFiles)
             setActiveFile(activeFile)
-            toast.dismiss()
+            toast.dismiss(SYNC_TOAST_ID)
         },
         [],
     )
@@ -690,7 +692,7 @@ function FileContextProvider({ children }: { children: ReactNode }) {
                 setFileStructure(roomState.fileStructure)
                 setOpenFiles(roomState.openFiles || [])
                 setActiveFile(roomState.activeFile || null)
-                toast.dismiss()
+                toast.dismiss(SYNC_TOAST_ID)
             }
         },
         [],

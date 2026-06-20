@@ -28,6 +28,8 @@ export const useSocket = (): SocketContextType => {
 }
 
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || "http://localhost:3000"
+const CONNECTION_TOAST_ID = "connection-status-toast"
+const SYNC_TOAST_ID = "sync-data-toast"
 
 const SocketProvider = ({ children }: { children: ReactNode }) => {
     const {
@@ -54,14 +56,16 @@ const SocketProvider = ({ children }: { children: ReactNode }) => {
         (err: any) => {
             console.log("socket error", err)
             setStatus(USER_STATUS.CONNECTION_FAILED)
-            toast.dismiss()
-            toast.error("Failed to connect to the server")
+            toast.dismiss(CONNECTION_TOAST_ID)
+            toast.error("Failed to connect to the server", {
+                id: CONNECTION_TOAST_ID,
+            })
         },
         [setStatus],
     )
 
     const handleUsernameExist = useCallback(() => {
-        toast.dismiss()
+        toast.dismiss(CONNECTION_TOAST_ID)
         setStatus(USER_STATUS.INITIAL)
         toast.error(
             "The username you chose already exists in the room. Please choose a different username.",
@@ -86,7 +90,8 @@ const SocketProvider = ({ children }: { children: ReactNode }) => {
         }) => {
             setCurrentUser(user)
             setUsers(users)
-            toast.dismiss()
+            toast.dismiss(CONNECTION_TOAST_ID)
+            toast.dismiss(SYNC_TOAST_ID)
             setStatus(USER_STATUS.JOINED)
 
             const hasServerFileState =
@@ -96,9 +101,15 @@ const SocketProvider = ({ children }: { children: ReactNode }) => {
                 roomState?.drawingData !== null &&
                 roomState?.drawingData !== undefined &&
                 Object.keys(roomState.drawingData).length > 0
+            const isAloneInRoom = users.length === 1
 
-            if (users.length > 1 && !hasServerFileState) {
-                toast.loading("Syncing data, please wait...")
+            if (isAloneInRoom && !hasServerFileState) {
+                toast(
+                    "You are the only one in this room. Start coding or invite collaborators!",
+                    { id: SYNC_TOAST_ID, icon: "👋", duration: 4000 },
+                )
+            } else if (users.length > 1 && !hasServerFileState) {
+                toast.loading("Syncing data, please wait...", { id: SYNC_TOAST_ID })
             }
 
             if (hasServerDrawingState) {
@@ -128,20 +139,24 @@ const SocketProvider = ({ children }: { children: ReactNode }) => {
     const handleDrawingSync = useCallback(
         ({ drawingData }: { drawingData: DrawingData }) => {
             setDrawingData(drawingData)
+            toast.dismiss(SYNC_TOAST_ID)
         },
         [setDrawingData],
     )
 
     const handleDisconnect = useCallback(() => {
         setStatus(USER_STATUS.DISCONNECTED)
-        toast.dismiss()
-        toast.loading("Connection lost. Reconnecting...")
+        toast.dismiss(SYNC_TOAST_ID)
+        toast.loading("Connection lost. Reconnecting...", {
+            id: CONNECTION_TOAST_ID,
+        })
     }, [setStatus])
 
     const handleReconnect = useCallback(() => {
         if (currentUser.username && currentUser.roomId) {
-            toast.dismiss()
-            toast.loading("Reconnected. Rejoining room...")
+            toast.loading("Reconnected. Rejoining room...", {
+                id: CONNECTION_TOAST_ID,
+            })
             setStatus(USER_STATUS.ATTEMPTING_JOIN)
             socket.emit(SocketEvent.JOIN_REQUEST, {
                 username: currentUser.username,
@@ -151,14 +166,17 @@ const SocketProvider = ({ children }: { children: ReactNode }) => {
     }, [currentUser, socket, setStatus])
 
     const handleReconnectAttempt = useCallback((attemptNumber: number) => {
-        toast.dismiss()
-        toast.loading(`Reconnecting... Attempt ${attemptNumber}/10`)
+        toast.loading(`Reconnecting... Attempt ${attemptNumber}/10`, {
+            id: CONNECTION_TOAST_ID,
+        })
     }, [])
 
     const handleReconnectFailed = useCallback(() => {
         setStatus(USER_STATUS.CONNECTION_FAILED)
-        toast.dismiss()
-        toast.error("Failed to reconnect after 10 attempts. Please refresh the page.")
+        toast.dismiss(CONNECTION_TOAST_ID)
+        toast.error("Failed to reconnect after 10 attempts. Please refresh the page.", {
+            id: CONNECTION_TOAST_ID,
+        })
     }, [setStatus])
 
     useEffect(() => {

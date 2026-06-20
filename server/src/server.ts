@@ -37,14 +37,23 @@ interface RoomState {
 	activeFile: any
 	drawingData: any
 	lastUpdated: number
-	lastActiveAt: number
+	lastContentAt: number
+	lastHeartbeatAt: number
 }
 
 const roomStates: Record<string, RoomState> = {}
 
-function touchRoomActivity(roomId: string) {
+function touchRoomContent(roomId: string) {
 	if (roomStates[roomId]) {
-		roomStates[roomId].lastActiveAt = Date.now()
+		const now = Date.now()
+		roomStates[roomId].lastContentAt = now
+		roomStates[roomId].lastHeartbeatAt = now
+	}
+}
+
+function touchRoomHeartbeat(roomId: string) {
+	if (roomStates[roomId]) {
+		roomStates[roomId].lastHeartbeatAt = Date.now()
 	}
 }
 
@@ -54,15 +63,18 @@ function cleanupExpiredRooms() {
 
 	for (const [roomId, state] of Object.entries(roomStates)) {
 		const usersInRoom = getUsersInRoom(roomId)
-		const roomEmptyForTooLong =
-			usersInRoom.length === 0 && now - state.lastActiveAt > ROOM_EXPIRY_TIME
-		const roomNeverUsed =
-			usersInRoom.length === 0 &&
-			state.fileStructure === null &&
-			state.drawingData === null &&
-			now - state.lastActiveAt > ROOM_EXPIRY_TIME
+		const noContentForTooLong = now - state.lastContentAt > ROOM_EXPIRY_TIME
+		const noHeartbeatForTooLong = now - state.lastHeartbeatAt > ROOM_EXPIRY_TIME
+		const roomEmpty = usersInRoom.length === 0
 
-		if (roomEmptyForTooLong || roomNeverUsed) {
+		const shouldExpire =
+			(roomEmpty && noContentForTooLong) ||
+			(roomEmpty &&
+				state.fileStructure === null &&
+				state.drawingData === null &&
+				noHeartbeatForTooLong)
+
+		if (shouldExpire) {
 			expiredRooms.push(roomId)
 		}
 	}
@@ -111,7 +123,6 @@ function getUserBySocketId(socketId: SocketId): User | null {
 	return user
 }
 
-// Initialize room state if not exists
 function initRoomState(roomId: string) {
 	if (!roomStates[roomId]) {
 		const now = Date.now()
@@ -121,25 +132,26 @@ function initRoomState(roomId: string) {
 			activeFile: null,
 			drawingData: null,
 			lastUpdated: now,
-			lastActiveAt: now,
+			lastContentAt: now,
+			lastHeartbeatAt: now,
 		}
 	}
 }
 
-// Update room state with file structure
 function updateRoomFileState(roomId: string, fileStructure: any, openFiles: any[], activeFile: any) {
 	initRoomState(roomId)
 	roomStates[roomId].fileStructure = fileStructure
 	roomStates[roomId].openFiles = openFiles
 	roomStates[roomId].activeFile = activeFile
 	roomStates[roomId].lastUpdated = Date.now()
+	touchRoomContent(roomId)
 }
 
-// Update room state with drawing data
 function updateRoomDrawingState(roomId: string, drawingData: any) {
 	initRoomState(roomId)
 	roomStates[roomId].drawingData = drawingData
 	roomStates[roomId].lastUpdated = Date.now()
+	touchRoomContent(roomId)
 }
 
 // Get room state
@@ -179,7 +191,7 @@ io.on("connection", (socket: Socket) => {
 	// Handle user actions
 	socket.on(SocketEvent.JOIN_REQUEST, ({ roomId, username }) => {
 		initRoomState(roomId)
-		touchRoomActivity(roomId)
+		touchRoomHeartbeat(roomId)
 
 		// Check is username exist in the room
 		const existingUsers = getUsersInRoom(roomId).filter(
@@ -235,7 +247,7 @@ io.on("connection", (socket: Socket) => {
 		const user = getUserBySocketId(socket.id)
 		if (!user) return
 		const roomId = user.roomId
-		touchRoomActivity(roomId)
+		touchRoomHeartbeat(roomId)
 		socket.broadcast
 			.to(roomId)
 			.emit(SocketEvent.USER_DISCONNECTED, { user })
@@ -247,11 +259,9 @@ io.on("connection", (socket: Socket) => {
 	socket.on(
 		SocketEvent.SYNC_FILE_STRUCTURE,
 		({ fileStructure, openFiles, activeFile, socketId }) => {
-			// Also store the state on server
 			const sourceRoomId = getRoomId(socket.id)
 			if (sourceRoomId) {
 				updateRoomFileState(sourceRoomId, fileStructure, openFiles, activeFile)
-				touchRoomActivity(sourceRoomId)
 			}
 
 			io.to(socketId).emit(SocketEvent.SYNC_FILE_STRUCTURE, {
@@ -267,7 +277,7 @@ io.on("connection", (socket: Socket) => {
 		({ parentDirId, newDirectory }) => {
 			const roomId = getRoomId(socket.id)
 			if (!roomId) return
-			touchRoomActivity(roomId)
+			touchRoomContent(roomId)
 			socket.broadcast.to(roomId).emit(SocketEvent.DIRECTORY_CREATED, {
 				parentDirId,
 				newDirectory,
@@ -278,7 +288,7 @@ io.on("connection", (socket: Socket) => {
 	socket.on(SocketEvent.DIRECTORY_UPDATED, ({ dirId, children }) => {
 		const roomId = getRoomId(socket.id)
 		if (!roomId) return
-		touchRoomActivity(roomId)
+		touchRoomContent(roomId)
 		socket.broadcast.to(roomId).emit(SocketEvent.DIRECTORY_UPDATED, {
 			dirId,
 			children,
@@ -288,7 +298,7 @@ io.on("connection", (socket: Socket) => {
 	socket.on(SocketEvent.DIRECTORY_RENAMED, ({ dirId, newName }) => {
 		const roomId = getRoomId(socket.id)
 		if (!roomId) return
-		touchRoomActivity(roomId)
+		touchRoomContent(roomId)
 		socket.broadcast.to(roomId).emit(SocketEvent.DIRECTORY_RENAMED, {
 			dirId,
 			newName,
@@ -298,7 +308,7 @@ io.on("connection", (socket: Socket) => {
 	socket.on(SocketEvent.DIRECTORY_DELETED, ({ dirId }) => {
 		const roomId = getRoomId(socket.id)
 		if (!roomId) return
-		touchRoomActivity(roomId)
+		touchRoomContent(roomId)
 		socket.broadcast
 			.to(roomId)
 			.emit(SocketEvent.DIRECTORY_DELETED, { dirId })
@@ -307,7 +317,7 @@ io.on("connection", (socket: Socket) => {
 	socket.on(SocketEvent.FILE_CREATED, ({ parentDirId, newFile }) => {
 		const roomId = getRoomId(socket.id)
 		if (!roomId) return
-		touchRoomActivity(roomId)
+		touchRoomContent(roomId)
 		socket.broadcast
 			.to(roomId)
 			.emit(SocketEvent.FILE_CREATED, { parentDirId, newFile })
@@ -316,7 +326,7 @@ io.on("connection", (socket: Socket) => {
 	socket.on(SocketEvent.FILE_UPDATED, ({ fileId, newContent }) => {
 		const roomId = getRoomId(socket.id)
 		if (!roomId) return
-		touchRoomActivity(roomId)
+		touchRoomContent(roomId)
 		socket.broadcast.to(roomId).emit(SocketEvent.FILE_UPDATED, {
 			fileId,
 			newContent,
@@ -326,7 +336,7 @@ io.on("connection", (socket: Socket) => {
 	socket.on(SocketEvent.FILE_RENAMED, ({ fileId, newName }) => {
 		const roomId = getRoomId(socket.id)
 		if (!roomId) return
-		touchRoomActivity(roomId)
+		touchRoomContent(roomId)
 		socket.broadcast.to(roomId).emit(SocketEvent.FILE_RENAMED, {
 			fileId,
 			newName,
@@ -336,7 +346,7 @@ io.on("connection", (socket: Socket) => {
 	socket.on(SocketEvent.FILE_DELETED, ({ fileId }) => {
 		const roomId = getRoomId(socket.id)
 		if (!roomId) return
-		touchRoomActivity(roomId)
+		touchRoomContent(roomId)
 		socket.broadcast.to(roomId).emit(SocketEvent.FILE_DELETED, { fileId })
 	})
 
@@ -350,6 +360,7 @@ io.on("connection", (socket: Socket) => {
 		})
 		const roomId = getRoomId(socketId)
 		if (!roomId) return
+		touchRoomHeartbeat(roomId)
 		socket.broadcast.to(roomId).emit(SocketEvent.USER_OFFLINE, { socketId })
 	})
 
@@ -362,6 +373,7 @@ io.on("connection", (socket: Socket) => {
 		})
 		const roomId = getRoomId(socketId)
 		if (!roomId) return
+		touchRoomHeartbeat(roomId)
 		socket.broadcast.to(roomId).emit(SocketEvent.USER_ONLINE, { socketId })
 	})
 
@@ -369,6 +381,7 @@ io.on("connection", (socket: Socket) => {
 	socket.on(SocketEvent.SEND_MESSAGE, ({ message }) => {
 		const roomId = getRoomId(socket.id)
 		if (!roomId) return
+		touchRoomHeartbeat(roomId)
 		socket.broadcast
 			.to(roomId)
 			.emit(SocketEvent.RECEIVE_MESSAGE, { message })
@@ -391,6 +404,7 @@ io.on("connection", (socket: Socket) => {
 		const user = getUserBySocketId(socket.id)
 		if (!user) return
 		const roomId = user.roomId
+		touchRoomHeartbeat(roomId)
 		socket.broadcast.to(roomId).emit(SocketEvent.TYPING_START, { user })
 	})
 
@@ -404,6 +418,7 @@ io.on("connection", (socket: Socket) => {
 		const user = getUserBySocketId(socket.id)
 		if (!user) return
 		const roomId = user.roomId
+		touchRoomHeartbeat(roomId)
 		socket.broadcast.to(roomId).emit(SocketEvent.TYPING_PAUSE, { user })
 	})
 
@@ -423,13 +438,14 @@ io.on("connection", (socket: Socket) => {
 		const user = getUserBySocketId(socket.id)
 		if (!user) return
 		const roomId = user.roomId
+		touchRoomHeartbeat(roomId)
 		socket.broadcast.to(roomId).emit(SocketEvent.CURSOR_MOVE, { user })
 	})
 
 	socket.on(SocketEvent.REQUEST_DRAWING, () => {
 		const roomId = getRoomId(socket.id)
 		if (!roomId) return
-		touchRoomActivity(roomId)
+		touchRoomHeartbeat(roomId)
 
 		const roomState = getRoomState(roomId)
 		if (roomState && roomState.drawingData && Object.keys(roomState.drawingData).length > 0) {
@@ -448,7 +464,6 @@ io.on("connection", (socket: Socket) => {
 		const sourceRoomId = socketId ? getRoomId(socketId) : getRoomId(socket.id)
 		if (sourceRoomId) {
 			updateRoomDrawingState(sourceRoomId, drawingData)
-			touchRoomActivity(sourceRoomId)
 		}
 
 		if (socketId) {
@@ -461,7 +476,6 @@ io.on("connection", (socket: Socket) => {
 	socket.on(SocketEvent.DRAWING_UPDATE, ({ snapshot, drawingSnapshot }) => {
 		const roomId = getRoomId(socket.id)
 		if (!roomId) return
-		touchRoomActivity(roomId)
 
 		if (drawingSnapshot) {
 			updateRoomDrawingState(roomId, drawingSnapshot)
