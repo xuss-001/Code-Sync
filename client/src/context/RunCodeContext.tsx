@@ -25,6 +25,7 @@ export const useRunCode = () => {
 }
 
 const EXECUTION_TIMEOUT_MS = 30000
+const RUN_CODE_TOAST_ID = "run-code-loading"
 
 const RunCodeContextProvider = ({ children }: { children: ReactNode }) => {
     const { activeFile, getEditorContent } = useFileSystem()
@@ -56,7 +57,7 @@ const RunCodeContextProvider = ({ children }: { children: ReactNode }) => {
                 timeoutIdRef.current = null
             }
             isTimedOutRef.current = false
-            toast.dismiss()
+            toast.dismiss(RUN_CODE_TOAST_ID)
         }
     }, [])
 
@@ -107,7 +108,7 @@ const RunCodeContextProvider = ({ children }: { children: ReactNode }) => {
         if (isMountedRef.current) {
             setIsRunning(false)
         }
-        toast.dismiss()
+        toast.dismiss(RUN_CODE_TOAST_ID)
         if (!silent) {
             toast("Code execution cancelled", { icon: "⏹️" })
         }
@@ -115,12 +116,12 @@ const RunCodeContextProvider = ({ children }: { children: ReactNode }) => {
 
     const runCode = async () => {
         try {
-            if (!selectedLanguage) {
+            if (!selectedLanguage?.language) {
                 return toast.error("Please select a language to run the code")
             } else if (!activeFile) {
                 return toast.error("Please open a file to run the code")
             } else {
-                toast.loading("Running code...")
+                toast.loading("Running code...", { id: RUN_CODE_TOAST_ID })
             }
 
             if (isMountedRef.current) {
@@ -144,7 +145,7 @@ const RunCodeContextProvider = ({ children }: { children: ReactNode }) => {
                     setOutput("Code execution timed out after 30 seconds.")
                     setIsRunning(false)
                 }
-                toast.dismiss()
+                toast.dismiss(RUN_CODE_TOAST_ID)
                 toast.error("Code execution timed out")
             }, EXECUTION_TIMEOUT_MS)
 
@@ -168,7 +169,7 @@ const RunCodeContextProvider = ({ children }: { children: ReactNode }) => {
                 setIsRunning(false)
             }
             abortControllerRef.current = null
-            toast.dismiss()
+            toast.dismiss(RUN_CODE_TOAST_ID)
         } catch (error: any) {
             clearExecutionTimer()
             if (error.name === "CanceledError" || error.code === "ERR_CANCELED") {
@@ -178,7 +179,7 @@ const RunCodeContextProvider = ({ children }: { children: ReactNode }) => {
                 }
                 isTimedOutRef.current = false
                 abortControllerRef.current = null
-                toast.dismiss()
+                toast.dismiss(RUN_CODE_TOAST_ID)
                 return
             }
             console.error(error.response?.data || error.message)
@@ -188,7 +189,7 @@ const RunCodeContextProvider = ({ children }: { children: ReactNode }) => {
             }
             isTimedOutRef.current = false
             abortControllerRef.current = null
-            toast.dismiss()
+            toast.dismiss(RUN_CODE_TOAST_ID)
             toast.error("Failed to run the code")
         }
     }
