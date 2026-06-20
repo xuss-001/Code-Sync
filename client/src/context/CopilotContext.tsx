@@ -2,6 +2,7 @@ import { ICopilotContext } from "@/types/copilot"
 import {
     createContext,
     ReactNode,
+    useCallback,
     useContext,
     useRef,
     useState,
@@ -10,6 +11,7 @@ import toast from "react-hot-toast"
 import axiosInstance from "../api/pollinationsApi"
 
 const GENERATION_TIMEOUT_MS = 60000
+const COPILOT_TOAST_ID = "copilot-generation-toast"
 
 const CopilotContext = createContext<ICopilotContext | null>(null)
 
@@ -31,6 +33,7 @@ const CopilotContextProvider = ({ children }: { children: ReactNode }) => {
     const [isCancelled, setIsCancelled] = useState<boolean>(false)
     const abortControllerRef = useRef<AbortController | null>(null)
     const timeoutRef = useRef<number | null>(null)
+    const isRunningRef = useRef<boolean>(false)
 
     const clearTimeoutRef = () => {
         if (timeoutRef.current !== null) {
@@ -39,45 +42,57 @@ const CopilotContextProvider = ({ children }: { children: ReactNode }) => {
         }
     }
 
-    const cancelGeneration = () => {
-        if (!isRunning) return
-
-        if (abortControllerRef.current) {
-            abortControllerRef.current.abort()
-            abortControllerRef.current = null
-        }
-        clearTimeoutRef()
-        setIsCancelled(true)
-        setIsRunning(false)
-        toast.dismiss()
-        toast("Generation cancelled", { icon: "⏹️" })
+    const dismissCopilotToast = () => {
+        toast.dismiss(COPILOT_TOAST_ID)
     }
 
-    const generateCode = async () => {
+    const cancelGeneration = useCallback(() => {
+        const controller = abortControllerRef.current
+        if (!controller) return
+
+        controller.abort()
+        abortControllerRef.current = null
+        clearTimeoutRef()
+        isRunningRef.current = false
+        setIsCancelled(true)
+        setIsRunning(false)
+        dismissCopilotToast()
+        toast("Generation cancelled", { icon: "⏹️", id: "copilot-cancel" })
+    }, [])
+
+    const generateCode = useCallback(async () => {
         try {
             if (input.length === 0) {
                 toast.error("Please write a prompt")
                 return
             }
 
-            if (isRunning) {
+            if (isRunningRef.current) {
                 cancelGeneration()
                 return
             }
 
             setIsCancelled(false)
-            toast.loading("Generating code...")
+            dismissCopilotToast()
+            toast.loading("Generating code...", { id: COPILOT_TOAST_ID })
             setIsRunning(true)
+            isRunningRef.current = true
 
             const controller = new AbortController()
             abortControllerRef.current = controller
 
             timeoutRef.current = window.setTimeout(() => {
-                controller.abort()
-                toast.dismiss()
-                toast.error("Generation timed out. Please try again.")
-                setIsRunning(false)
-                setIsCancelled(true)
+                if (abortControllerRef.current === controller) {
+                    controller.abort()
+                    abortControllerRef.current = null
+                    isRunningRef.current = false
+                    dismissCopilotToast()
+                    toast.error("Generation timed out. Please try again.", {
+                        id: "copilot-timeout",
+                    })
+                    setIsRunning(false)
+                    setIsCancelled(true)
+                }
             }, GENERATION_TIMEOUT_MS)
 
             const response = await axiosInstance.post(
@@ -104,43 +119,41 @@ const CopilotContextProvider = ({ children }: { children: ReactNode }) => {
 
             clearTimeoutRef()
 
-            if (response.data) {
-                toast.success("Code generated successfully")
-                const code = response.data
-                if (code) setOutput(code)
+            if (abortControllerRef.current === controller) {
+                abortControllerRef.current = null
+                isRunningRef.current = false
+                dismissCopilotToast()
+                if (response.data) {
+                    toast.success("Code generated successfully", {
+                        id: "copilot-success",
+                    })
+                    const code = response.data
+                    if (code) setOutput(code)
+                }
+                setIsRunning(false)
             }
-            setIsRunning(false)
-            toast.dismiss()
         } catch (error: unknown) {
             clearTimeoutRef()
 
-            if (
-                error instanceof Error &&
-                error.name === "CanceledError"
-            ) {
+            const isCancelledError =
+                (error instanceof Error && error.name === "CanceledError") ||
+                (error instanceof Error &&
+                    (error as { code?: string }).code === "ERR_CANCELED") ||
+                (error instanceof Error && error.message === "canceled") ||
+                (error instanceof DOMException && error.name === "AbortError")
+
+            if (isCancelledError) {
                 return
             }
 
-            if (
-                error instanceof Error &&
-                (error as { code?: string }).code === "ERR_CANCELED"
-            ) {
-                return
-            }
-
-            if (
-                error instanceof Error &&
-                error.message === "canceled"
-            ) {
-                return
-            }
-
+            abortControllerRef.current = null
+            isRunningRef.current = false
+            dismissCopilotToast()
             console.error(error)
             setIsRunning(false)
-            toast.dismiss()
-            toast.error("Failed to generate the code")
+            toast.error("Failed to generate the code", { id: "copilot-error" })
         }
-    }
+    }, [input, cancelGeneration])
 
     return (
         <CopilotContext.Provider

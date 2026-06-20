@@ -3,7 +3,7 @@ import { useFileSystem } from "@/context/FileContext"
 import { useSocket } from "@/context/SocketContext"
 import useResponsive from "@/hooks/useResponsive"
 import { SocketEvent } from "@/types/socket"
-import { useEffect } from "react"
+import { useEffect, useRef } from "react"
 import toast from "react-hot-toast"
 import { LuClipboardPaste, LuCopy, LuRepeat, LuSquare } from "react-icons/lu"
 import ReactMarkdown from "react-markdown"
@@ -17,11 +17,14 @@ function CopilotView() {
         useCopilot()
     const { activeFile, updateFileContent, setActiveFile } = useFileSystem()
 
+    const cancelRef = useRef(cancelGeneration)
+    useEffect(() => {
+        cancelRef.current = cancelGeneration
+    }, [cancelGeneration])
+
     useEffect(() => {
         return () => {
-            if (isRunning) {
-                cancelGeneration()
-            }
+            cancelRef.current()
         }
     }, [])
 
