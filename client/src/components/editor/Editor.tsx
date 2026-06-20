@@ -32,8 +32,8 @@ function Editor() {
     )
     const [extensions, setExtensions] = useState<Extension[]>([])
     const editorRef = useRef<any>(null)
-    const [lastCursorPosition, setLastCursorPosition] = useState<number>(0)
-    const [lastSelection, setLastSelection] = useState<{start?: number, end?: number}>({})
+    const lastCursorPositionRef = useRef<number>(0)
+    const lastSelectionRef = useRef<{start?: number, end?: number}>({})
     const cursorMoveTimeoutRef = useRef<NodeJS.Timeout | null>(null)
     const typingStartTimeoutRef = useRef<NodeJS.Timeout | null>(null)
     const typingPauseTimeoutRef = useRef<NodeJS.Timeout | null>(null)
@@ -62,7 +62,11 @@ function Editor() {
         }, 1000)
     }, [socket])
 
-    const flushTypingState = useCallback(() => {
+    const flushAllTimers = useCallback(() => {
+        if (cursorMoveTimeoutRef.current) {
+            clearTimeout(cursorMoveTimeoutRef.current)
+            cursorMoveTimeoutRef.current = null
+        }
         if (typingStartTimeoutRef.current) {
             clearTimeout(typingStartTimeoutRef.current)
             typingStartTimeoutRef.current = null
@@ -77,6 +81,8 @@ function Editor() {
         }
     }, [socket])
 
+    const flushTypingState = flushAllTimers
+
     useEffect(() => {
         if (lastActiveFileIdRef.current && lastActiveFileIdRef.current !== activeFile?.id) {
             flushPendingFileUpdates(lastActiveFileIdRef.current)
@@ -87,9 +93,9 @@ function Editor() {
 
     useEffect(() => {
         return () => {
-            flushTypingState()
+            flushAllTimers()
         }
-    }, [flushTypingState])
+    }, [flushAllTimers])
 
     const onCodeChange = (code: string, view: ViewUpdate) => {
         if (!activeFile) return
@@ -113,7 +119,6 @@ function Editor() {
         updateFileContent(activeFile.id, code)
     }
 
-    // Handle cursor/selection changes without typing
     const handleSelectionChange = useCallback((view: ViewUpdate) => {
         if (!view.selectionSet) return
 
@@ -122,29 +127,28 @@ function Editor() {
         const selectionStart = selection?.from
         const selectionEnd = selection?.to
 
-        // Check if cursor or selection actually changed
-        const cursorChanged = cursorPosition !== lastCursorPosition
-        const selectionChanged = selectionStart !== lastSelection.start || selectionEnd !== lastSelection.end
+        const lastPos = lastCursorPositionRef.current
+        const lastSel = lastSelectionRef.current
+        const cursorChanged = cursorPosition !== lastPos
+        const selectionChanged = selectionStart !== lastSel.start || selectionEnd !== lastSel.end
 
         if (cursorChanged || selectionChanged) {
-            setLastCursorPosition(cursorPosition)
-            setLastSelection({ start: selectionStart, end: selectionEnd })
+            lastCursorPositionRef.current = cursorPosition
+            lastSelectionRef.current = { start: selectionStart, end: selectionEnd }
 
-            // Clear existing timeout
             if (cursorMoveTimeoutRef.current) {
                 clearTimeout(cursorMoveTimeoutRef.current)
             }
 
-            // Debounce cursor move events
             cursorMoveTimeoutRef.current = setTimeout(() => {
                 socket.emit(SocketEvent.CURSOR_MOVE, {
                     cursorPosition,
                     selectionStart,
                     selectionEnd
                 })
-            }, 100) // 100ms debounce
+            }, 100)
         }
-    }, [lastCursorPosition, lastSelection, socket])
+    }, [socket])
 
     // Listen wheel event to zoom in/out and prevent page reload
     usePageEvents()
@@ -170,7 +174,7 @@ function Editor() {
         }
 
         setExtensions(extensions)
-    }, [filteredUsers, language, handleSelectionChange])
+    }, [language, handleSelectionChange])
 
     // Update remote users when filteredUsers changes
     useEffect(() => {
