@@ -13,7 +13,7 @@ import { dracula } from "react-syntax-highlighter/dist/esm/styles/prism"
 function CopilotView() {
     const {socket} = useSocket()
     const { viewHeight } = useResponsive()
-    const { generateCode, output, isRunning, setInput, cancelGeneration } =
+    const { generateCode, output, outputCode, isRunning, setInput, cancelGeneration } =
         useCopilot()
     const { activeFile, updateFileContent, setActiveFile } = useFileSystem()
 
@@ -30,11 +30,10 @@ function CopilotView() {
 
     const copyOutput = async () => {
         try {
-            const content = output.replace(/```[\w]*\n?/g, "").trim()
-            await navigator.clipboard.writeText(content)
-            toast.success("Output copied to clipboard")
+            await navigator.clipboard.writeText(outputCode)
+            toast.success("Code copied to clipboard")
         } catch (error) {
-            toast.error("Unable to copy output to clipboard")
+            toast.error("Unable to copy code to clipboard")
             console.log(error)
         }
     }
@@ -44,10 +43,10 @@ function CopilotView() {
             const fileContent = activeFile.content
                 ? `${activeFile.content}\n`
                 : ""
-            const content = `${fileContent}${output.replace(/```[\w]*\n?/g, "").trim()}`
+            const content = `${fileContent}${outputCode}`
             updateFileContent(activeFile.id, content)
             setActiveFile({ ...activeFile, content })
-            toast.success("Code pasted into file")
+            toast.success("Code inserted into editor")
             socket.emit(SocketEvent.FILE_UPDATED, {
                 fileId: activeFile.id,
                 newContent: content,
@@ -60,16 +59,15 @@ function CopilotView() {
     const replaceCodeInFile = () => {
         if (activeFile) {
             const isConfirmed = confirm(
-                `Are you sure you want to replace the code in the file?`,
+                `Replace all code in "${activeFile.name}"?`,
             )
             if (!isConfirmed) return
-            const content = output.replace(/```[\w]*\n?/g, "").trim()
-            updateFileContent(activeFile.id, content)
-            setActiveFile({ ...activeFile, content })
-            toast.success("Code replaced in file")
+            updateFileContent(activeFile.id, outputCode)
+            setActiveFile({ ...activeFile, content: outputCode })
+            toast.success("File replaced with generated code")
             socket.emit(SocketEvent.FILE_UPDATED, {
                 fileId: activeFile.id,
-                newContent: content,
+                newContent: outputCode,
             })
         } else {
             toast.error("No file is open")
@@ -107,7 +105,7 @@ function CopilotView() {
                     )}
                 </button>
             </div>
-            {output && (
+            {outputCode && (
                 <div className="flex flex-col gap-2 pt-2">
                     <div className="flex justify-between items-center">
                         <span className="text-sm text-gray-400">
