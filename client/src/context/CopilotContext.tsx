@@ -157,6 +157,8 @@ const CopilotContextProvider = ({ children }: { children: ReactNode }) => {
             const code = typeof rawCode === "string" ? extractCode(rawCode) : null
 
             if (!code) {
+                setOutput("")
+                setOutputCode("")
                 toast.error("Could not generate valid code. Please try a different prompt.", {
                     id: "copilot-error",
                 })
