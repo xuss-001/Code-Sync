@@ -4,7 +4,7 @@ import http from "http"
 import cors from "cors"
 import { SocketEvent, SocketId } from "./types/socket"
 import { USER_CONNECTION_STATUS, User } from "./types/user"
-import { Server } from "socket.io"
+import { Server, Socket } from "socket.io"
 import path from "path"
 
 dotenv.config()
@@ -27,6 +27,16 @@ const io = new Server(server, {
 })
 
 let userSocketMap: User[] = []
+
+interface RoomState {
+	fileStructure: any
+	openFiles: any[]
+	activeFile: any
+	drawingData: any
+	lastUpdated: number
+}
+
+const roomStates: Record<string, RoomState> = {}
 
 // Function to get all users in a room
 function getUsersInRoom(roomId: string): User[] {
@@ -55,16 +65,95 @@ function getUserBySocketId(socketId: SocketId): User | null {
 	return user
 }
 
-io.on("connection", (socket) => {
+// Initialize room state if not exists
+function initRoomState(roomId: string) {
+	if (!roomStates[roomId]) {
+		roomStates[roomId] = {
+			fileStructure: null,
+			openFiles: [],
+			activeFile: null,
+			drawingData: null,
+			lastUpdated: Date.now(),
+		}
+	}
+}
+
+// Update room state with file structure
+function updateRoomFileState(roomId: string, fileStructure: any, openFiles: any[], activeFile: any) {
+	initRoomState(roomId)
+	roomStates[roomId].fileStructure = fileStructure
+	roomStates[roomId].openFiles = openFiles
+	roomStates[roomId].activeFile = activeFile
+	roomStates[roomId].lastUpdated = Date.now()
+}
+
+// Update room state with drawing data
+function updateRoomDrawingState(roomId: string, drawingData: any) {
+	initRoomState(roomId)
+	roomStates[roomId].drawingData = drawingData
+	roomStates[roomId].lastUpdated = Date.now()
+}
+
+// Get room state
+function getRoomState(roomId: string): RoomState | null {
+	return roomStates[roomId] || null
+}
+
+// Check if a socket is still connected
+function isSocketConnected(socketId: SocketId): boolean {
+	return io.sockets.sockets.has(socketId)
+}
+
+// Forcefully remove user by username from room
+function removeUserByUsername(roomId: string, username: string): User | null {
+	const userIndex = userSocketMap.findIndex(
+		(u) => u.roomId === roomId && u.username === username
+	)
+	if (userIndex === -1) return null
+
+	const removedUser = userSocketMap[userIndex]
+	const oldSocketId = removedUser.socketId
+
+	// Disconnect the old socket if it's still connected
+	if (isSocketConnected(oldSocketId)) {
+		const oldSocket = io.sockets.sockets.get(oldSocketId)
+		if (oldSocket) {
+			oldSocket.leave(roomId)
+			oldSocket.disconnect(true)
+		}
+	}
+
+	userSocketMap.splice(userIndex, 1)
+	return removedUser
+}
+
+io.on("connection", (socket: Socket) => {
 	// Handle user actions
 	socket.on(SocketEvent.JOIN_REQUEST, ({ roomId, username }) => {
+		initRoomState(roomId)
+
 		// Check is username exist in the room
-		const isUsernameExist = getUsersInRoom(roomId).filter(
+		const existingUsers = getUsersInRoom(roomId).filter(
 			(u) => u.username === username
 		)
-		if (isUsernameExist.length > 0) {
-			io.to(socket.id).emit(SocketEvent.USERNAME_EXISTS)
-			return
+
+		if (existingUsers.length > 0) {
+			// For each existing user with the same username, check if socket is still alive
+			for (const existingUser of existingUsers) {
+				if (!isSocketConnected(existingUser.socketId)) {
+					// Dead connection, clean it up
+					userSocketMap = userSocketMap.filter(
+						(u) => u.socketId !== existingUser.socketId
+					)
+				} else {
+					// Live connection with same username - kick the old one
+					removeUserByUsername(roomId, username)
+					// Notify other users that old user left
+					socket.broadcast.to(roomId).emit(SocketEvent.USER_DISCONNECTED, {
+						user: existingUser,
+					})
+				}
+			}
 		}
 
 		const user = {
@@ -78,9 +167,19 @@ io.on("connection", (socket) => {
 		}
 		userSocketMap.push(user)
 		socket.join(roomId)
-		socket.broadcast.to(roomId).emit(SocketEvent.USER_JOINED, { user })
+
+		const roomState = getRoomState(roomId)
 		const users = getUsersInRoom(roomId)
-		io.to(socket.id).emit(SocketEvent.JOIN_ACCEPTED, { user, users })
+
+		// Send JOIN_ACCEPTED with room state if available
+		io.to(socket.id).emit(SocketEvent.JOIN_ACCEPTED, {
+			user,
+			users,
+			roomState,
+		})
+
+		// Broadcast to other users
+		socket.broadcast.to(roomId).emit(SocketEvent.USER_JOINED, { user })
 	})
 
 	socket.on("disconnecting", () => {
@@ -92,12 +191,21 @@ io.on("connection", (socket) => {
 			.emit(SocketEvent.USER_DISCONNECTED, { user })
 		userSocketMap = userSocketMap.filter((u) => u.socketId !== socket.id)
 		socket.leave(roomId)
+
+		// If room becomes empty, we keep the state for a while (in case of reconnection)
+		// State will be cleared after a timeout or when server restarts
 	})
 
 	// Handle file actions
 	socket.on(
 		SocketEvent.SYNC_FILE_STRUCTURE,
 		({ fileStructure, openFiles, activeFile, socketId }) => {
+			// Also store the state on server
+			const sourceRoomId = getRoomId(socket.id)
+			if (sourceRoomId) {
+				updateRoomFileState(sourceRoomId, fileStructure, openFiles, activeFile)
+			}
+
 			io.to(socketId).emit(SocketEvent.SYNC_FILE_STRUCTURE, {
 				fileStructure,
 				openFiles,
@@ -265,15 +373,35 @@ io.on("connection", (socket) => {
 	socket.on(SocketEvent.REQUEST_DRAWING, () => {
 		const roomId = getRoomId(socket.id)
 		if (!roomId) return
+
+		// First check if server has cached drawing data
+		const roomState = getRoomState(roomId)
+		if (roomState && roomState.drawingData && Object.keys(roomState.drawingData).length > 0) {
+			// Send cached drawing data directly
+			io.to(socket.id).emit(SocketEvent.SYNC_DRAWING, {
+				drawingData: roomState.drawingData,
+			})
+			return
+		}
+
+		// Fall back to requesting from other users
 		socket.broadcast
 			.to(roomId)
 			.emit(SocketEvent.REQUEST_DRAWING, { socketId: socket.id })
 	})
 
 	socket.on(SocketEvent.SYNC_DRAWING, ({ drawingData, socketId }) => {
-		socket.broadcast
-			.to(socketId)
-			.emit(SocketEvent.SYNC_DRAWING, { drawingData })
+		// Also cache on server
+		const sourceRoomId = socketId ? getRoomId(socketId) : getRoomId(socket.id)
+		if (sourceRoomId) {
+			updateRoomDrawingState(sourceRoomId, drawingData)
+		}
+
+		if (socketId) {
+			socket.broadcast
+				.to(socketId)
+				.emit(SocketEvent.SYNC_DRAWING, { drawingData })
+		}
 	})
 
 	socket.on(SocketEvent.DRAWING_UPDATE, ({ snapshot }) => {

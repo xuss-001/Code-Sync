@@ -69,18 +69,45 @@ const SocketProvider = ({ children }: { children: ReactNode }) => {
     }, [setStatus])
 
     const handleJoiningAccept = useCallback(
-        ({ user, users }: { user: User; users: RemoteUser[] }) => {
+        ({
+            user,
+            users,
+            roomState,
+        }: {
+            user: User
+            users: RemoteUser[]
+            roomState?: {
+                fileStructure: any
+                openFiles: any[]
+                activeFile: any
+                drawingData: any
+                lastUpdated: number
+            }
+        }) => {
             setCurrentUser(user)
             setUsers(users)
             toast.dismiss()
             setStatus(USER_STATUS.JOINED)
 
-            if (users.length > 1) {
+            const hasServerFileState =
+                roomState?.fileStructure !== null &&
+                roomState?.fileStructure !== undefined
+            const hasServerDrawingState =
+                roomState?.drawingData !== null &&
+                roomState?.drawingData !== undefined &&
+                Object.keys(roomState.drawingData).length > 0
+
+            if (users.length > 1 && !hasServerFileState) {
                 toast.loading("Syncing data, please wait...")
+            }
+
+            if (hasServerDrawingState) {
+                setDrawingData(roomState!.drawingData)
+            } else if (users.length > 1) {
                 socket.emit(SocketEvent.REQUEST_DRAWING)
             }
         },
-        [setCurrentUser, setStatus, setUsers, socket],
+        [setCurrentUser, setDrawingData, setStatus, setUsers, socket],
     )
 
     const handleUserLeft = useCallback(

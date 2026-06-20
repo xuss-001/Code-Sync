@@ -670,6 +670,32 @@ function FileContextProvider({ children }: { children: ReactNode }) {
         [],
     )
 
+    const handleJoinAccepted = useCallback(
+        ({
+            roomState,
+        }: {
+            roomState?: {
+                fileStructure: FileSystemItem
+                openFiles: FileSystemItem[]
+                activeFile: FileSystemItem | null
+                drawingData: any
+                lastUpdated: number
+            }
+        }) => {
+            if (
+                roomState?.fileStructure &&
+                roomState.fileStructure !== null &&
+                roomState.fileStructure !== undefined
+            ) {
+                setFileStructure(roomState.fileStructure)
+                setOpenFiles(roomState.openFiles || [])
+                setActiveFile(roomState.activeFile || null)
+                toast.dismiss()
+            }
+        },
+        [],
+    )
+
     const handleDirCreated = useCallback(
         ({
             parentDirId,
@@ -743,6 +769,7 @@ function FileContextProvider({ children }: { children: ReactNode }) {
     )
 
     useEffect(() => {
+        socket.on(SocketEvent.JOIN_ACCEPTED, handleJoinAccepted)
         socket.on(SocketEvent.SYNC_FILE_STRUCTURE, handleFileStructureSync)
         socket.on(SocketEvent.USER_JOINED, handleUserJoined)
         socket.on(SocketEvent.DIRECTORY_CREATED, handleDirCreated)
@@ -755,6 +782,7 @@ function FileContextProvider({ children }: { children: ReactNode }) {
         socket.on(SocketEvent.FILE_DELETED, handleFileDeleted)
 
         return () => {
+            socket.off(SocketEvent.JOIN_ACCEPTED, handleJoinAccepted)
             socket.off(SocketEvent.SYNC_FILE_STRUCTURE)
             socket.off(SocketEvent.USER_JOINED)
             socket.off(SocketEvent.DIRECTORY_CREATED)
@@ -776,6 +804,7 @@ function FileContextProvider({ children }: { children: ReactNode }) {
         handleFileRenamed,
         handleFileStructureSync,
         handleFileUpdated,
+        handleJoinAccepted,
         handleUserJoined,
         socket,
     ])
