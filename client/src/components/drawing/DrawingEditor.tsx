@@ -28,10 +28,12 @@ function ReachEditor() {
     const handleChangeEvent = useCallback(
         (change: HistoryEntry<TLRecord>) => {
             const snapshot = change.changes
-            // Update the drawing data in the context
-            setDrawingData(editor.store.getSnapshot())
-            // Emit the snapshot to the server
-            socket.emit(SocketEvent.DRAWING_UPDATE, { snapshot })
+            const fullSnapshot = editor.store.getSnapshot()
+            setDrawingData(fullSnapshot)
+            socket.emit(SocketEvent.DRAWING_UPDATE, {
+                snapshot,
+                drawingSnapshot: fullSnapshot,
+            })
         },
         [editor.store, setDrawingData, socket],
     )
