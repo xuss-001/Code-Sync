@@ -37,11 +37,14 @@ const SocketProvider = ({ children }: { children: ReactNode }) => {
         setCurrentUser,
         drawingData,
         setDrawingData,
+        currentUser,
     } = useAppContext()
     const socket: Socket = useMemo(
         () =>
             io(BACKEND_URL, {
-                reconnectionAttempts: 2,
+                reconnectionAttempts: 10,
+                reconnectionDelay: 1000,
+                reconnectionDelayMax: 5000,
             }),
         [],
     )
@@ -74,9 +77,10 @@ const SocketProvider = ({ children }: { children: ReactNode }) => {
 
             if (users.length > 1) {
                 toast.loading("Syncing data, please wait...")
+                socket.emit(SocketEvent.REQUEST_DRAWING)
             }
         },
-        [setCurrentUser, setStatus, setUsers],
+        [setCurrentUser, setStatus, setUsers, socket],
     )
 
     const handleUserLeft = useCallback(
@@ -101,6 +105,35 @@ const SocketProvider = ({ children }: { children: ReactNode }) => {
         [setDrawingData],
     )
 
+    const handleDisconnect = useCallback(() => {
+        setStatus(USER_STATUS.DISCONNECTED)
+        toast.dismiss()
+        toast.loading("Connection lost. Reconnecting...")
+    }, [setStatus])
+
+    const handleReconnect = useCallback(() => {
+        if (currentUser.username && currentUser.roomId) {
+            toast.dismiss()
+            toast.loading("Reconnected. Rejoining room...")
+            setStatus(USER_STATUS.ATTEMPTING_JOIN)
+            socket.emit(SocketEvent.JOIN_REQUEST, {
+                username: currentUser.username,
+                roomId: currentUser.roomId,
+            })
+        }
+    }, [currentUser, socket, setStatus])
+
+    const handleReconnectAttempt = useCallback((attemptNumber: number) => {
+        toast.dismiss()
+        toast.loading(`Reconnecting... Attempt ${attemptNumber}/10`)
+    }, [])
+
+    const handleReconnectFailed = useCallback(() => {
+        setStatus(USER_STATUS.CONNECTION_FAILED)
+        toast.dismiss()
+        toast.error("Failed to reconnect after 10 attempts. Please refresh the page.")
+    }, [setStatus])
+
     useEffect(() => {
         socket.on("connect_error", handleError)
         socket.on("connect_failed", handleError)
@@ -109,6 +142,10 @@ const SocketProvider = ({ children }: { children: ReactNode }) => {
         socket.on(SocketEvent.USER_DISCONNECTED, handleUserLeft)
         socket.on(SocketEvent.REQUEST_DRAWING, handleRequestDrawing)
         socket.on(SocketEvent.SYNC_DRAWING, handleDrawingSync)
+        socket.on("disconnect", handleDisconnect)
+        socket.on("reconnect", handleReconnect)
+        socket.on("reconnect_attempt", handleReconnectAttempt)
+        socket.on("reconnect_failed", handleReconnectFailed)
 
         return () => {
             socket.off("connect_error")
@@ -118,6 +155,10 @@ const SocketProvider = ({ children }: { children: ReactNode }) => {
             socket.off(SocketEvent.USER_DISCONNECTED)
             socket.off(SocketEvent.REQUEST_DRAWING)
             socket.off(SocketEvent.SYNC_DRAWING)
+            socket.off("disconnect", handleDisconnect)
+            socket.off("reconnect", handleReconnect)
+            socket.off("reconnect_attempt", handleReconnectAttempt)
+            socket.off("reconnect_failed", handleReconnectFailed)
         }
     }, [
         handleDrawingSync,
@@ -126,6 +167,10 @@ const SocketProvider = ({ children }: { children: ReactNode }) => {
         handleRequestDrawing,
         handleUserLeft,
         handleUsernameExist,
+        handleDisconnect,
+        handleReconnect,
+        handleReconnectAttempt,
+        handleReconnectFailed,
         setUsers,
         socket,
     ])
