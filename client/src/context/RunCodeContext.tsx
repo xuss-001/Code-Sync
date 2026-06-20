@@ -24,7 +24,6 @@ export const useRunCode = () => {
     return context
 }
 
-const EXECUTION_TIMEOUT_MS = 30000
 const RUN_CODE_TOAST_ID = "run-code-loading"
 
 const RunCodeContextProvider = ({ children }: { children: ReactNode }) => {
@@ -39,24 +38,16 @@ const RunCodeContextProvider = ({ children }: { children: ReactNode }) => {
         aliases: [],
     })
     const abortControllerRef = useRef<AbortController | null>(null)
-    const timeoutIdRef = useRef<NodeJS.Timeout | null>(null)
     const isMountedRef = useRef<boolean>(true)
-    const isTimedOutRef = useRef<boolean>(false)
 
     useEffect(() => {
         isMountedRef.current = true
-        isTimedOutRef.current = false
         return () => {
             isMountedRef.current = false
             if (abortControllerRef.current) {
                 abortControllerRef.current.abort()
                 abortControllerRef.current = null
             }
-            if (timeoutIdRef.current) {
-                clearTimeout(timeoutIdRef.current)
-                timeoutIdRef.current = null
-            }
-            isTimedOutRef.current = false
             toast.dismiss(RUN_CODE_TOAST_ID)
         }
     }, [])
@@ -91,27 +82,16 @@ const RunCodeContextProvider = ({ children }: { children: ReactNode }) => {
         } else setSelectedLanguage({ language: "", version: "", aliases: [] })
     }, [activeFile?.name, supportedLanguages])
 
-    const clearExecutionTimer = () => {
-        if (timeoutIdRef.current) {
-            clearTimeout(timeoutIdRef.current)
-            timeoutIdRef.current = null
-        }
-    }
-
-    const cancelCode = (silent: boolean = false) => {
+    const cancelCode = () => {
         if (abortControllerRef.current) {
             abortControllerRef.current.abort()
             abortControllerRef.current = null
         }
-        clearExecutionTimer()
-        isTimedOutRef.current = false
         if (isMountedRef.current) {
             setIsRunning(false)
         }
         toast.dismiss(RUN_CODE_TOAST_ID)
-        if (!silent) {
-            toast("Code execution cancelled", { icon: "⏹️" })
-        }
+        toast("Code execution cancelled", { icon: "⏹️" })
     }
 
     const runCode = async () => {
@@ -133,21 +113,6 @@ const RunCodeContextProvider = ({ children }: { children: ReactNode }) => {
 
             const controller = new AbortController()
             abortControllerRef.current = controller
-            isTimedOutRef.current = false
-
-            timeoutIdRef.current = setTimeout(() => {
-                isTimedOutRef.current = true
-                if (abortControllerRef.current) {
-                    abortControllerRef.current.abort()
-                    abortControllerRef.current = null
-                }
-                if (isMountedRef.current) {
-                    setOutput("Code execution timed out after 30 seconds.")
-                    setIsRunning(false)
-                }
-                toast.dismiss(RUN_CODE_TOAST_ID)
-                toast.error("Code execution timed out")
-            }, EXECUTION_TIMEOUT_MS)
 
             const response = await axiosInstance.post("/execute", {
                 language,
@@ -157,8 +122,6 @@ const RunCodeContextProvider = ({ children }: { children: ReactNode }) => {
             }, {
                 signal: controller.signal,
             })
-            
-            clearExecutionTimer()
             
             if (isMountedRef.current) {
                 if (response.data.run.stderr) {
@@ -171,15 +134,23 @@ const RunCodeContextProvider = ({ children }: { children: ReactNode }) => {
             abortControllerRef.current = null
             toast.dismiss(RUN_CODE_TOAST_ID)
         } catch (error: any) {
-            clearExecutionTimer()
             if (error.name === "CanceledError" || error.code === "ERR_CANCELED") {
-                if (isMountedRef.current && !isTimedOutRef.current) {
+                if (isMountedRef.current) {
                     setOutput("Code execution was cancelled.")
                     setIsRunning(false)
                 }
-                isTimedOutRef.current = false
                 abortControllerRef.current = null
                 toast.dismiss(RUN_CODE_TOAST_ID)
+                return
+            }
+            if (error.code === "ECONNABORTED" || error.message?.includes("timeout")) {
+                if (isMountedRef.current) {
+                    setOutput("Code execution timed out after 30 seconds.")
+                    setIsRunning(false)
+                }
+                abortControllerRef.current = null
+                toast.dismiss(RUN_CODE_TOAST_ID)
+                toast.error("Code execution timed out")
                 return
             }
             console.error(error.response?.data || error.message)
@@ -187,7 +158,6 @@ const RunCodeContextProvider = ({ children }: { children: ReactNode }) => {
             if (isMountedRef.current) {
                 setIsRunning(false)
             }
-            isTimedOutRef.current = false
             abortControllerRef.current = null
             toast.dismiss(RUN_CODE_TOAST_ID)
             toast.error("Failed to run the code")
